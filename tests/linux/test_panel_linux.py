@@ -91,10 +91,23 @@ class TestPanelLinux(unittest.TestCase):
             panel.get_listener(cfg)
 
     @patch.object(panel.subprocess, "run")
+    def test_ssh_source_uses_established_owner(self, run):
+        actual = '0 0 192.0.2.4:5000 203.0.113.42:443 users:(("ssh",pid=42,fd=3))'
+        other = actual.replace("192.0.2.4", "192.0.2.5")
+        run.return_value.stdout = actual + "\n" + other.replace("pid=42,", "pid=420,")
+        self.assertEqual(panel.ssh_source(42, 443), "192.0.2.4")
+        self.assertIsNone(panel.ssh_source(5, 443))
+        run.return_value.stdout = actual + "\n" + other
+        self.assertIsNone(panel.ssh_source(42, 443))
+
+    @patch.object(panel.subprocess, "run")
     def test_ping_errors_are_not_packet_loss(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, "time=21.8 ms")
         self.assertEqual(panel.ping_once("127.0.0.1"), 22)
         self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
+        self.assertNotIn("-I", run.call_args.args[0])
+        panel.ping_once("203.0.113.42", "192.0.2.4")
+        self.assertIn("-I 192.0.2.4", " ".join(run.call_args.args[0]))
         run.return_value = subprocess.CompletedProcess([], 1, "")
         self.assertIsNone(panel.ping_once("127.0.0.1"))
         run.return_value = subprocess.CompletedProcess([], 2, "")
@@ -111,6 +124,16 @@ class TestPanelLinux(unittest.TestCase):
         for size, expected in [(10000000, 40.0), (9000, None)]:
             curl.side_effect = [check, dict(full, size=size)]
             self.assertEqual(panel.panel_test(cfg, 10)["mbps"], expected)
+        for changes, reason in [({"code": 28, "size": 495278, "total": 40}, "下载超时"),
+                                ({"code": 18}, "下载中断 (curl 18)"),
+                                ({"peer_ok": False}, "代理端口不符"),
+                                ({"http": 403}, "HTTP 403"),
+                                ({"total": 0}, "耗时无效"),
+                                ({"size": 9999999}, "下载字节数不符")]:
+            curl.side_effect = [check, {**full, **changes}]
+            result = panel.panel_test(cfg, 10)
+            self.assertIsNone(result["mbps"])
+            self.assertEqual(panel.download_problem(result["download"]), reason)
         for bad in [dict(check, body="192.0.2.10"), dict(check, peer_ok=False)]:
             curl.reset_mock()
             curl.side_effect = [bad]
@@ -156,24 +179,72 @@ class TestPanelLinux(unittest.TestCase):
                 self.assertNotIn("Traceback", result.stderr)
                 self.assertIn("missing" if name == "missing" else "配置名", result.stderr)
 
+    @patch.object(panel.select, "select", return_value=([1], [], []))
+    @patch.object(panel.os, "read", side_effect=[b"203.0.113.42", b""])
     @patch.object(panel.subprocess, "Popen")
-    def test_curl_metrics_and_close(self, popen):
+    def test_curl_metrics_and_close(self, popen, read, select):
         cfg = panel.Cfg("203.0.113.42", 443, 11880, "Ssh", None, None, "vps-link-home")
         proc = popen.return_value.__enter__.return_value
         proc.returncode = 0
         proc.poll.return_value = 0
-        proc.communicate.return_value = ("203.0.113.42\nLINK:200|127.0.0.1|11880|0.25|2|12", None)
-        result = panel.curl_link("https://example.invalid/", cfg.proxy_url(), cfg, exit_check=True)
+        proc.communicate.return_value = (b"", b"LINK:200|127.0.0.1|11880|0.25|2|12")
+        result = panel.curl_link("https://example.invalid/", cfg.proxy_url(), cfg)
         self.assertTrue(result["peer_ok"])
         self.assertEqual(result["body"], cfg.expected_exit)
+        self.assertEqual(result["first_byte"], 0.25)
         self.assertEqual(result["total"], 2)
         argv = popen.call_args.args[0]
         self.assertEqual(argv[argv.index("--proxy") + 1], cfg.proxy_url())
+        self.assertEqual(argv[argv.index("--max-time") + 1], "12")
         closed = panel.Event()
         closed.set()
         with self.assertRaises(RuntimeError):
             panel.curl_link("https://example.invalid/", cfg.proxy_url(), cfg, closed=closed)
         popen.assert_called_once()
+
+    @patch.object(panel.select, "select", return_value=([1], [], []))
+    @patch.object(panel.os, "read", side_effect=[b"\xff" * 5, b"\x00" * 5, b""])
+    @patch.object(panel.subprocess, "Popen")
+    def test_slow_download_keeps_progress_and_can_cancel(self, popen, read, select):
+        cfg = panel.Cfg("203.0.113.42", 443, 11880, "Ssh", None, None, "vps-link-home")
+        proc = popen.return_value.__enter__.return_value
+        proc.returncode = 0
+        proc.poll.return_value = 0
+        proc.communicate.return_value = (b"", b"LINK:200|127.0.0.1|11880|2|61|10")
+        counts = []
+        with patch.object(panel.time, "monotonic", side_effect=[0, 0, 30, 30, 60, 61]):
+            result = panel.curl_link("https://example.invalid/", cfg.proxy_url(), cfg,
+                                     download_bytes=10, progress=counts.append)
+        argv = popen.call_args.args[0]
+        self.assertNotIn("--max-time", argv)
+        self.assertIn("--no-buffer", argv)
+        self.assertEqual(argv[argv.index("--speed-limit") + 1], "1")
+        self.assertEqual(argv[argv.index("--speed-time") + 1], "40")
+        self.assertEqual(argv[argv.index("--max-filesize") + 1], "10")
+        self.assertEqual(counts, [5, 10])
+        self.assertEqual((result["total"], result["size"], result["body"]), (61, 10, ""))
+        read.side_effect = [b"short", b""]
+        with self.assertRaisesRegex(ValueError, "Inconsistent transfer size"):
+            panel.curl_link("https://example.invalid/", cfg.proxy_url(), cfg, download_bytes=10)
+        stop = panel.Event()
+        read.side_effect = [b"1"]
+        proc.poll.return_value = None
+        with self.assertRaisesRegex(RuntimeError, "cancelled"):
+            panel.curl_link("https://example.invalid/", cfg.proxy_url(), cfg, download_bytes=10,
+                            closed=stop, progress=lambda n: stop.set())
+        proc.kill.assert_called_once()
+
+    @patch.object(panel.select, "select", return_value=([], [], []))
+    @patch.object(panel.subprocess, "Popen")
+    def test_stalled_process_watchdog(self, popen, select):
+        cfg = panel.Cfg("203.0.113.42", 443, 11880, "Ssh", None, None, "vps-link-home")
+        proc = popen.return_value.__enter__.return_value
+        proc.poll.return_value = None
+        with patch.object(panel.time, "monotonic", side_effect=[0, 46, 61]):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                panel.curl_link("https://example.invalid/", cfg.proxy_url(), cfg, download_bytes=10)
+        select.assert_called_once()
+        proc.kill.assert_called_once()
 
     def test_integer_chart_ticks(self):
         for peak in [0, 1, 2, 7, 42, 150, 999, 2000]:
