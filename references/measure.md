@@ -34,7 +34,7 @@ Windows 上先核对 `Status` 返回的配置、模式、监听端口和进程�
 | 已登录但无法建立监听 | 检查本地端口冲突和服务端是否允许转发。不要停止其他进程、修改 SSH 端口或防火墙。 |
 | 出口未匹配 | 确认监听进程、代理协议、预期公网出口和 ipify 可达性。脚本不会退回直连。 |
 | 401 / 403 / 429 | 分别观察是否缺少认证、请求被拒或受限。单次拒绝不足以判断为验证码、封号或 IP 信誉问题。 |
-| 200 但客户端不可用 | 区分公开页面、已登录会话、长连接和应用代理设置。不要将网页测试描述为真实业务验证。 |
+| 200 但客户端不可用 | 区分公开页面、已登录会话、长连接和应用代理设置。Linux 上的 Codex 可按[端到端验证步骤](linux/setup.md#codex-cli)检查 CONNECT、共享进程和 SSH 路由。 |
 | 关闭代理软件后断网 | 检查 Windows 代理开关和当前监听进程。仅存有端口地址不能说明系统代理已启用。 |
 
 参考 [curl 传输指标](https://curl.se/docs/manpage.html#-w) 和 [Windows OpenSSH 密钥管理](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement)。

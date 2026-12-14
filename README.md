@@ -20,7 +20,9 @@ sh ~/.agents/skills/vps-link/scripts/linux/panel.sh --profile home
 
 省略参数时优先使用 `default`，找不到该配置时使用 `home`。启动脚本选用系统 Python 和 GTK 3。面板每秒直接采样 ICMP，显示最近 60 次的延迟和丢包、监听进程及网卡总速率。点击“核对出口”会通过代理访问 ipify。“测速 10 MB”先核对出口，再从 Cloudflare 下载。关闭窗口不影响隧道。
 
-Linux 使用原生 OpenSSH 和独立的 `ssh_config`、`known_hosts`。环境依赖、已有代理和新建配置见 [Linux 配置](references/linux/setup.md)。本节对应包含 `scripts/linux/` 的本机副本。
+Linux 使用原生 OpenSSH 和独立的 `ssh_config`、`known_hosts`。环境依赖、已有代理和新建配置见 [Linux 配置](references/linux/setup.md)。
+
+如果 SOCKS5 测试正常，停用 mihomo 后 Codex 仍连不上，参见 [Codex CLI 接入与端到端验证](references/linux/setup.md#codex-cli)。可选的本地适配器把 HTTPS 请求的 CONNECT 握手转换为 SOCKS5，沿用已有 SSH 隧道。
 
 ## Windows 安装
 
@@ -90,7 +92,7 @@ $tool = (Resolve-Path .\.agents\skills\vps-link\scripts\windows\vps-link.ps1).Pa
 从源码目录运行 Linux 测试，使用临时配置、回环端口和模拟响应，不连接 VPS。
 
 ```sh
-/usr/bin/python3 tests/linux/test_panel_linux.py
+/usr/bin/python3 -B -m unittest discover -s tests/linux -v
 ```
 
 Windows 自检使用 `.\tests\windows\Smoke.ps1`。两套测试均不读取真实账号或操作已有隧道。

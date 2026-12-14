@@ -176,6 +176,83 @@ sh ~/.agents/skills/vps-link/scripts/linux/panel.sh --profile home
 - 每秒向配置的服务器直接发送一次 ICMP，保留最近 60 个样本。红叉表示未回包。每 6 秒通过 `ss` 和 `/proc` 核对监听进程及路由网卡。绿点表示本地监听归属已确认。网卡总速率包含其他进程的流量。
 - 只有点击“核对出口”或“测速 10 MB”才会通过代理访问 ipify。测速还会在出口匹配并复查监听后通过代理请求 Cloudflare 的 10,000,000 字节。若公网出口与服务器地址不同，用 `--expected-exit` 指定经确认的出口。关闭面板不启动或停止隧道，也不修改 systemd 服务。
 
+### Codex CLI
+
+当 `curl --socks5-hostname` 成功、Codex 却连不上时，先核对本地代理协议。Linux 版 Codex CLI 0.177.4 实测有部分请求发出 HTTP CONNECT。OpenSSH 的 `DynamicForward` 只接受 SOCKS 握手。可在本机增加一层转换，无需改动 VPS。
+
+```text
+Codex -> 127.0.0.1:11881 (CONNECT) -> 127.0.0.1:11880 (SOCKS5)
+      -> SSH -> VPS -> OpenAI (TLS, TCP 443)
+```
+
+这里的 `http://127.0.0.1:11881` 指本机代理协议，目标网址仍用 `https://`。SSH 即使监听在 443 端口也使用 SSH 协议。仅凭明文 HTTP 请求失败，无法判定 VPS 限制了哪些端口。
+
+#### 接入已有隧道
+
+先确认第 6 节的 `home` 隧道已启动且 11881 空闲。在一个终端运行以下命令。适配器使用 Python 3.9+、`ss` 和 `/proc`，无须图形会话。
+
+```sh
+cd ~/.agents/skills/vps-link
+/usr/bin/python3 -BEsS scripts/linux/connect_proxy.py --profile home
+```
+
+适配器只监听 IPv4 回环，接受 `CONNECT 主机名:443`，由 SSH 远端解析目标域名，原样传递 TLS 数据。其他方法或端口返回 403。每次连接先核对 SSH 进程、配置文件路径和别名。归属不符、隧道缺失或 SOCKS 握手失败时返回 502。
+
+在另一个终端运行以下检查。启动脚本适用于安装在 `~/.codex/packages/standalone/current/bin/codex` 且支持 `--no-daemon` 的 CLI。它只调整本次进程及其子进程的代理变量，普通调用会跳过可能仍使用旧代理的共享服务。已打开的会话保留原环境，可用脚本的 `resume` 重新进入。
+
+```sh
+cli="$HOME/.agents/skills/vps-link/scripts/linux/codex-vps.sh"
+curl -q -sSI --max-time 15 --noproxy '' --proxy http://127.0.0.1:11881 \
+  -o /dev/null -w 'CONNECT=%{http_connect} HTTPS=%{http_code} TLS=%{ssl_verify_result}\n' https://chatgpt.com/
+"$cli" doctor --network-only --summary --ascii --no-color
+```
+
+真实调用使用已登录账号并消耗额度。需要验证时，在空目录用一次性短码核对回复和退出状态。
+
+```sh
+code="OK_$(/usr/bin/python3 -c 'import secrets; print(secrets.token_hex(6))')"
+printf 'Expected %s\n' "$code"
+"$cli" exec --ephemeral --skip-git-repo-check -s read-only --json \
+  "Do not use tools. Reply with exactly $code"
+```
+
+| 检查 | 可据此确认 |
+|---|---|
+| `CONNECT=200 HTTPS=200 TLS=0` 且 curl 退出码为 0 | 代理建链、公开页面和证书校验正常 |
+| `doctor` 中 WebSocket 返回 101 | WebSocket 握手成功 |
+| `agent_message` 与短码一致、出现 `turn.completed`、退出码为 0 | 一次已登录的模型请求完成。模型列表刷新超时应另行记录 |
+
+#### 证明连接不依赖 mihomo
+
+1. 先准备独立于当前网络会话的本机恢复方式，记下原进程、节点和路由。停用代理会影响其他应用，须经用户明确授权。若只改环境变量，TUN 仍可能转发 SSH 流量。
+2. 等待原进程真正退出。核查实际监听端口、TUN 和 IPv4/IPv6 策略路由均已撤除。用 `ss -ltnp`、`ip link show type tun`、`ip rule`、`ip -6 rule` 检查。发送停止信号后，旧进程可能继续监听一段时间。
+3. 在停用期间重新建立 SSH 隧道，核对新 PID 和监听归属。用 `ip route get <VPS地址> from <SSH源地址>` 核对实际出接口。在同一停用窗口完成以上三项检查。请求进行时用 `ss -ntp` 核对 Codex 到 11881、适配器到 11880 以及 SSH 到 VPS 的连接。结束时再次确认隔离状态。
+4. 临时测试结束后恢复原客户端，核对新进程、节点、TUN、路由及 HTTPS 请求。旧 PID 尚在退出时的端口响应不能证明恢复成功。
+
+#### 与用户级 systemd 服务联动
+
+仅在需要常驻时配置。下面示例配合第 6 节的 `vps-link-home.service`，将适配器保存为 `~/.config/systemd/user/vps-link-connect-home.service`。先退出前台适配器，避免端口冲突。
+
+```ini
+[Unit]
+Description=VPS Link local HTTPS CONNECT adapter for home
+PartOf=vps-link-home.service
+After=vps-link-home.service
+
+[Service]
+ExecStart=/usr/bin/python3 -BEsS %h/.agents/skills/vps-link/scripts/linux/connect_proxy.py --profile home --port 11881
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=vps-link-home.service
+```
+
+在已有隧道服务的 `[Unit]` 加入 `Wants=vps-link-connect-home.service`，执行 `systemctl --user daemon-reload`。隧道已运行时可单独启动适配器，之后随隧道启停。若 SSH 被 TUN 接管，可按实际网卡在 SSH 参数中加入 `-4 -B <物理网卡> -o ExitOnForwardFailure=yes -o ConnectTimeout=15`。换网卡后需重新检查源地址和路由。
+
+直接执行启动脚本即可使用。若已将 `~/.local/bin/codex` 从原版 CLI 的符号链接改指该脚本，更新 CLI 后应复查链接。卸载技能前先把链接恢复到原版 CLI，移除新增的服务依赖和网卡绑定，停止并删除适配器服务，再执行 `systemctl --user daemon-reload`。
+
 ## 7. 已有代理（只读注册，Linux）
 
 本机已有 mihomo / sing-box 等客户端并在运行 mixed 或 SOCKS5 端口时，

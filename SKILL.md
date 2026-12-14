@@ -22,6 +22,8 @@ Keep passwords, private keys, panel logins, sealed files and connection strings 
 
 Start an SSH tunnel only on explicit request for an authorized profile. Before `Stop`, establish that the user wants to disconnect that managed tunnel. Do not stop a foreign process, change Windows proxy settings, alter server services or create startup tasks as a side effect.
 
+For Linux Codex connectivity, see [Codex CLI](references/linux/setup.md#codex-cli). Check the local proxy protocol, inherited daemon settings and SSH route. Report HTTPS, WebSocket handshake and a requested live model response separately.
+
 For panel controls on Linux see [Linux setup](references/linux/setup.md). On Windows use the following commands for requested checks.
 
 ```powershell
