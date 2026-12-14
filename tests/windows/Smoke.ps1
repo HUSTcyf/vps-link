@@ -2,8 +2,8 @@
 # Offline tests. Use a new temporary LOCALAPPDATA and synthetic values only.
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version 3
-$root=Split-Path -Parent $PSScriptRoot
-$entry=Join-Path $root 'scripts\vps-link.ps1'
+$root=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$entry=Join-Path $root 'scripts\windows\vps-link.ps1'
 $original=$env:LOCALAPPDATA
 $work=Join-Path ([IO.Path]::GetTempPath()) ('vps-link-smoke-'+[guid]::NewGuid().ToString('N'))
 $script:checks=0
@@ -32,6 +32,8 @@ function New-TestKey([string]$Tail) {
 }
 
 try {
+    $env:LOCALAPPDATA=Join-Path $root 'tests'
+    Assert-Rejection { & $entry Status -ProfileName test } 'Profiles must be stored outside*'
     $env:LOCALAPPDATA=$work
     $profileDir=Join-Path $work 'VpsLink\profiles\test'
     $init=@{ProfileName='test'; Server='192.0.2.42'; User='example'}
@@ -66,8 +68,8 @@ try {
     $null=& $entry Init -ProfileName proxy -Mode Http -Server 192.0.2.42 -ClientPath "$env:WINDIR\System32\curl.exe"
     Assert-Rejection { & $entry Stop -ProfileName proxy } 'This action requires*'
 
-    . (Join-Path $root 'scripts\Transport.ps1')
-    . (Join-Path $root 'scripts\Measure.ps1')
+    . (Join-Path $root 'scripts\windows\Transport.ps1')
+    . (Join-Path $root 'scripts\windows\Measure.ps1')
     $knownHosts=Join-Path $profileDir 'known_hosts'
     Assert-VpsPin
     [IO.File]::WriteAllText($knownHosts,'malformed')

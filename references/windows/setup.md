@@ -1,6 +1,6 @@
 # Windows VPS 配置
 
-Use 64-bit `powershell.exe`. Set `$tool` to the installed skill's `scripts\vps-link.ps1`. In examples `home` is a local profile name. A profile selects one explicit IPv4 address and one local TCP port. Use another name and free port for a second server. Commands assume the user manages the named server.
+Use 64-bit `powershell.exe`. Set `$tool` to the installed skill's `scripts\windows\vps-link.ps1`. In examples `home` is a local profile name. A profile selects one explicit IPv4 address and one local TCP port. Use another name and free port for a second server. Commands assume the user manages the named server.
 
 ## Before connecting
 

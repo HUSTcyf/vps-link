@@ -1,6 +1,8 @@
 # 测量与排障
 
-先核对 `Status` 返回的配置、模式、监听端口和进程。`SystemHttpPointsHere` 只比对当前 Windows 用户的手动 HTTP 代理设置，不覆盖 PAC、独立应用参数和已有连接。`false` 在专用 SOCKS 模式下是正常结果。
+Linux 桌面使用 `sh ~/.agents/skills/vps-link/scripts/linux/panel.sh --profile home`。面板仅在点击时发起出口核对和下载。两平台的延迟、网卡速率和下载速率口径相同，命令行选项和网页测试示例仅适用于 Windows。
+
+Windows 上先核对 `Status` 返回的配置、模式、监听端口和进程。`SystemHttpPointsHere` 只比对当前 Windows 用户的手动 HTTP 代理设置，不覆盖 PAC、独立应用参数和已有连接。`false` 在专用 SOCKS 模式下是正常结果。
 
 ```powershell
 & $tool Status -ProfileName home

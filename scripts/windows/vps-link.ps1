@@ -42,7 +42,7 @@ foreach ($group in $options.Keys) {
 }
 if ($env:LOCALAPPDATA -notmatch '^[a-zA-Z]:[\\/]') { throw 'A local Windows user data directory is required.' }
 $store = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'VpsLink'))
-$package = (Split-Path -Parent $PSScriptRoot) + '\'
+$package = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) + '\'
 if ($store.StartsWith($package,[StringComparison]::OrdinalIgnoreCase)) { throw 'Profiles must be stored outside the skill directory.' }
 $profiles = Join-Path $store 'profiles'
 $profileDir = Join-Path $profiles $ProfileName

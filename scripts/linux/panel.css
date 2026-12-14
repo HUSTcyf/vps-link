@@ -1,0 +1,42 @@
+#vps {
+    background: #f4f7fb;
+    color: #172a44;
+    font-family: "Segoe UI", "Noto Sans CJK SC", sans-serif;
+    font-size: 10pt;
+}
+#vps label { color: #172a44; }
+#vps label.title { font-size: 14pt; font-weight: 700; }
+#vps label.metric { font-size: 12pt; font-weight: 700; }
+#vps label.muted { color: #475d77; }
+#vps #dot { min-width: 8px; min-height: 8px; border-radius: 50%; background: #8d9bab; }
+#vps #dot.live { background: #108663; }
+#vps #chart {
+    background: white;
+    border: 1px solid #dce5ef;
+    border-radius: 6px;
+    font-size: 8pt;
+}
+#vps checkbutton { padding: 0 4px; }
+#vps check {
+    min-width: 14px;
+    min-height: 14px;
+    margin-right: 6px;
+    background: white;
+    border: 1px solid #75869b;
+    border-radius: 3px;
+    box-shadow: none;
+}
+#vps check:checked { color: white; background: #275fca; border-color: #275fca; }
+#vps button {
+    background: white;
+    border: 1px solid #bdcbdc;
+    border-radius: 6px;
+    box-shadow: 0 1px 1px rgba(23,42,68,0.08);
+    text-shadow: none;
+    font-weight: 500;
+    padding: 0 8px;
+}
+#vps button:hover { background: #f8fbff; border-color: #5d86cb; }
+#vps button:active { background: #e2edff; border-color: #275fca; }
+#vps button:disabled { background: #eef2f7; border-color: #d8e0eb; box-shadow: none; }
+#vps button:disabled label { color: #6a7889; }
