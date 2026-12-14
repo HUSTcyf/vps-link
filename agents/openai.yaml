@@ -1,0 +1,4 @@
+interface:
+  display_name: "VPS Link"
+  short_description: "Connect and test a personal VPS from Windows"
+  default_prompt: "Use $vps-link to check my existing VPS connection and report the verified exit and download speed."
