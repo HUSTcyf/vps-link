@@ -19,6 +19,7 @@ LAUNCHER = os.path.join(os.path.dirname(PANEL), "panel.sh")
 spec = importlib.util.spec_from_file_location("panel_linux", PANEL)
 panel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(panel)
+import link_profile
 
 
 class TestPanelLinux(unittest.TestCase):
@@ -77,10 +78,10 @@ class TestPanelLinux(unittest.TestCase):
         cfg = panel.Cfg("203.0.113.42", 443, 11880, "Ssh", None,
                         "/profiles/home/ssh_config", "vps-link-home")
         args = ["ssh", "-N", "-F", cfg.ssh_config_path, cfg.host_alias]
-        self.assertTrue(panel.ssh_matches(cfg, args))
-        self.assertFalse(panel.ssh_matches(cfg, args[:-1] + ["vps-link-home2"]))
-        self.assertFalse(panel.ssh_matches(cfg, args[:3] + ["/other/ssh_config", cfg.host_alias]))
-        self.assertFalse(panel.ssh_matches(cfg, ["ssh", "-D", "127.0.0.1:11880", "other"]))
+        self.assertTrue(link_profile.ssh_matches(cfg, args))
+        self.assertFalse(link_profile.ssh_matches(cfg, args[:-1] + ["vps-link-home2"]))
+        self.assertFalse(link_profile.ssh_matches(cfg, args[:3] + ["/other/ssh_config", cfg.host_alias]))
+        self.assertFalse(link_profile.ssh_matches(cfg, ["ssh", "-D", "127.0.0.1:11880", "other"]))
 
     @patch.object(panel.subprocess, "run")
     def test_ambiguous_owner(self, run):

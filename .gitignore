@@ -1,4 +1,4 @@
-# Runtime state lives under LocalAppData. Never add a machine profile here.
+# Keep Windows and Linux runtime profiles and credentials outside this repo.
 *.clixml
 *.dpapi
 *.key

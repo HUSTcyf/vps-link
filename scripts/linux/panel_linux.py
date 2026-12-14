@@ -15,116 +15,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 
-try:
-    import gi
-    gi.require_version("Gtk", "3.0")
-    gi.require_version("Gdk", "3.0")
-    gi.require_version("PangoCairo", "1.0")
-    gi.require_foreign("cairo")
-    from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
-except (ImportError, ValueError):
-    Gtk = None  # Offline tests and --help also work without a desktop.
+# The desktop launcher uses isolated Python, which omits the script directory.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from link_profile import Cfg, ListenerError, get_listener, load_mixed, parse_ssh_config, profile_dir
 
 
-class ListenerError(Exception):
-    pass
-
-
-def parse_ssh_config(path, alias):
-    """解析 ssh_config 中目标 Host 块的 HostName/Port/User/DynamicForward。"""
-    wanted = {"hostname": None, "port": None, "user": None, "proxy_port": None}
-    in_block = False
-    seen_any_host = False
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        for raw in fh:
-            line = raw.partition("#")[0].strip()
-            if not line:
-                continue
-            parts = re.split(r"\s*=\s*|\s+", line, maxsplit=1)
-            if len(parts) < 2:
-                continue
-            key, val = parts[0].lower(), parts[1].strip('"')
-            if key == "host":
-                names = val.split()
-                in_block = alias in names or (alias is None and not seen_any_host)
-                seen_any_host = True
-                continue
-            if key == "match":
-                in_block = False
-            if not in_block:
-                continue
-            if key == "hostname":
-                wanted["hostname"] = val
-            elif key == "port":
-                wanted["port"] = int(val)
-            elif key == "user":
-                wanted["user"] = val
-            elif key == "dynamicforward":
-                m = re.fullmatch(r"(?:(?:127\.0\.0\.1|localhost):)?(\d+)", val)
-                if not m or wanted["proxy_port"] is not None:
-                    raise ValueError("请在配置中指定一个回环 DynamicForward 端口。")
-                wanted["proxy_port"] = int(m.group(1))
-    return wanted
-
-
-class Cfg:
-    def __init__(self, server, ssh_port, proxy_port, mode, expected_exit,
-                 ssh_config_path, host_alias, client_path=None):
-        self.server = server
-        self.ssh_port = ssh_port
-        self.proxy_port = proxy_port
-        self.mode = mode
-        self.expected_exit = expected_exit or server
-        self.ssh_config_path = ssh_config_path
-        self.host_alias = host_alias
-        self.client_path = client_path
-
-    def proxy_url(self):
-        scheme = "http" if self.mode == "Http" else "socks5h"
-        return f"{scheme}://127.0.0.1:{self.proxy_port}"
-
-
-def ssh_matches(cfg, argv):
-    """Compare complete OpenSSH arguments, including the profile when configured."""
-    def option(flag, value):
-        return (flag + value in argv or
-                any(a == flag and b == value for a, b in zip(argv, argv[1:])))
-
-    if cfg.ssh_config_path:
-        return (option("-F", cfg.ssh_config_path)
-                and (not cfg.host_alias or cfg.host_alias in argv))
-    return (option("-D", f"127.0.0.1:{cfg.proxy_port}")
-            and any(a.split("@")[-1] == cfg.server for a in argv[1:]))
-
-
-def get_listener(cfg):
-    """Return the sole verified IPv4 loopback listener or None when idle."""
-    out = subprocess.run(["ss", "-H", "-ltnp", f"sport = :{cfg.proxy_port}"],
-                         capture_output=True, text=True, timeout=3, check=True).stdout
-    rows = out.splitlines()
-    if not rows:
-        return None
-    fields = rows[0].split()
-    if len(rows) != 1 or len(fields) < 4 or fields[3] != f"127.0.0.1:{cfg.proxy_port}":
-        raise ListenerError("Refusing a non-loopback or ambiguous listener.")
-    owners = re.findall(r'\("([^"]+)",pid=(\d+),', rows[0])
-    if len(owners) != 1:
-        raise ListenerError("Listener owner cannot be verified.")
-    comm, pid = owners[0]
-    client = cfg.client_path or ("/usr/bin/ssh" if cfg.mode == "Ssh" else None)
-    if not client or not os.path.samefile(f"/proc/{pid}/exe", client):
-        raise ListenerError("Unexpected proxy executable.")
-    if cfg.mode == "Ssh":
-        with open(f"/proc/{pid}/cmdline", "rb") as fh:
-            argv = os.fsdecode(fh.read()).rstrip("\0").split("\0")
-        if comm != "ssh" or not ssh_matches(cfg, argv):
-            raise ListenerError("Unexpected SSH profile.")
-    return comm, int(pid)
-
-
-def local_ip_toward(server, port):
+def local_ip_toward(server, port, interface=None):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
+        if interface:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, os.fsencode(interface))
         sock.connect((server, int(port)))  # UDP connect 仅选路由，不发送数据报（同 Windows 版）
         return sock.getsockname()[0]
     finally:
@@ -310,9 +210,12 @@ def local_status(cfg):
     try:
         if listener and cfg.mode == "Ssh":
             source = ssh_source(listener[1], cfg.ssh_port)
-            nic = nic_for_ip(source) if source else None
+            nic = nic_for_ip(source)
         else:
-            nic = nic_for_ip(local_ip_toward(cfg.server, cfg.ssh_port))
+            address = local_ip_toward(cfg.server, cfg.ssh_port, cfg.interface)
+            nic = nic_for_ip(address)
+            if cfg.interface:
+                source = address
     except (OSError, subprocess.SubprocessError):
         nic = None
     return listener, state, nic, source
@@ -629,8 +532,19 @@ class Panel:
 
 def build_cfg(args):
     profile = args.profile
+    folder = profile_dir(profile) if profile is not None else None
     alias = f"vps-link-{profile}" if profile else None
     ssh_config = args.ssh_config
+    mode = args.mode or "Ssh"
+    client = args.client_path
+    interface = None
+    port = args.proxy_port
+    if folder and not ssh_config and mode == "Ssh":
+        ssh_config = folder / "ssh_config"
+        mixed = folder / "mixed.json"
+        if not args.mode and port is None and not client and not args.server and mixed.is_file():
+            port, client, interface = load_mixed(mixed)
+            mode = "Http"
     parsed = {}
     if ssh_config:
         parsed = parse_ssh_config(ssh_config, alias)
@@ -638,18 +552,19 @@ def build_cfg(args):
     if not server or server.startswith("-") or any(c.isspace() for c in server):
         raise ValueError("请用 --server 或 ssh_config 的 HostName 指定服务器地址。")
     ssh_port = args.ssh_port if args.ssh_port is not None else parsed.get("port")
-    proxy_port = args.proxy_port if args.proxy_port is not None else parsed.get("proxy_port")
+    proxy_port = port if port is not None else parsed.get("proxy_port")
     if any(port is not None and not 1 <= port <= 65535 for port in (ssh_port, proxy_port)):
         raise ValueError("端口号应在 1 到 65535 之间。")
     return Cfg(
         server=server,
         ssh_port=ssh_port or 22,
         proxy_port=proxy_port or 11880,
-        mode=args.mode,
+        mode=mode,
         expected_exit=args.expected_exit,
         ssh_config_path=os.path.abspath(ssh_config) if ssh_config else None,
         host_alias=alias,
-        client_path=args.client_path,
+        client_path=client,
+        interface=interface,
     )
 
 
@@ -660,21 +575,35 @@ def main(argv=None):
     ap.add_argument("--server", default=None)
     ap.add_argument("--ssh-port", type=int, default=None)
     ap.add_argument("--proxy-port", type=int, default=None)
-    ap.add_argument("--mode", choices=["Ssh", "Http", "Socks"], default="Ssh")
+    ap.add_argument("--mode", choices=["Ssh", "Http", "Socks"], help="显式指定 Ssh 可跳过 mixed.json")
+    ap.add_argument("--mixed-url", action="store_true", help="核对 mixed 监听归属并输出回环地址，不打开窗口")
     ap.add_argument("--expected-exit", default=None)
     ap.add_argument("--client-path", default=None, help="已有 Http / Socks 代理的可执行文件路径")
     args = ap.parse_args(argv)
 
-    if args.profile is not None and (not args.profile or "/" in args.profile or args.profile in (".", "..")):
-        ap.error("配置名不能是路径。")
-    if args.ssh_config is None and args.profile and args.mode == "Ssh":
-        data_home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-        args.ssh_config = os.path.join(data_home, "vps-link", "profiles", args.profile, "ssh_config")
     try:
         cfg = build_cfg(args)
-    except (OSError, ValueError) as exc:
+        if args.mixed_url:
+            if cfg.mode != "Http" or not cfg.client_path:
+                ap.error("需要已注册的 HTTP 或 mixed 客户端。")
+            if get_listener(cfg):
+                print(cfg.proxy_url())
+            return 0
+    except (OSError, ValueError, ListenerError, subprocess.SubprocessError) as exc:
         ap.error(str(exc))
-    if Gtk is None:
+    # Keep the listener check and offline helpers independent of GTK.
+    global Gdk, Gio, GLib, Gtk, Pango, PangoCairo
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        gi.require_version("PangoCairo", "1.0")
+        gi.require_foreign("cairo")
+        from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
+    except (ImportError, ValueError):
+        if not os.path.samefile(sys.executable, "/usr/bin/python3"):
+            args = sys.argv[1:] if argv is None else argv
+            os.execv("/usr/bin/python3", ["/usr/bin/python3", "-IB", __file__, *args])
         print("缺少 GTK 3 绑定，请用 panel.sh 启动，检查 python3-gi、python3-gi-cairo、gir1.2-gtk-3.0。", file=sys.stderr)
         return 2
     if not Gtk.init_check()[0]:
@@ -685,6 +614,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    if Gtk is None and not os.path.samefile(sys.executable, "/usr/bin/python3"):
-        os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", __file__, *sys.argv[1:]])
     sys.exit(main())

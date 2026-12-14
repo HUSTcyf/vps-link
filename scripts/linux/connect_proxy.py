@@ -2,12 +2,10 @@
 """Loopback HTTPS CONNECT adapter for a verified VPS Link SSH tunnel."""
 import argparse
 import asyncio
-import os
 import re
 import subprocess
-from pathlib import Path
 
-from panel_linux import Cfg, ListenerError, get_listener, parse_ssh_config
+from link_profile import Cfg, ListenerError, get_listener, parse_ssh_config, profile_dir
 
 
 async def socks_connect(reader, writer, host):
@@ -82,8 +80,7 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.profile):
         parser.error("Invalid profile name")
-    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    path = data / "vps-link" / "profiles" / args.profile / "ssh_config"
+    path = profile_dir(args.profile) / "ssh_config"
     alias = f"vps-link-{args.profile}"
     try:
         profile = parse_ssh_config(path, alias)

@@ -8,9 +8,15 @@
 | 运行中的 HTTP 或 mixed 代理 | `Http` | 核对进程、端口与出口，用 HTTP CONNECT 测速 |
 | 运行中的 SOCKS5 代理 | `Socks` | 经 SOCKS5 远端解析域名，核对出口和速度 |
 
-无需在 VPS 安装新服务。工具不会改 Windows 系统代理、注册开机任务、关闭外部客户端或修改远端账号。现有客户端的安装、协议和故障切换由该客户端管理。
+SSH 转发和检查现有客户端都无需在 VPS 安装新服务。面板不会改系统代理、注册开机任务、关闭外部客户端或修改远端账号。Linux 还可选用密钥环启动器，连接已配置好的 sing-box 双线路。
 
-## Linux 面板
+## Linux 快速使用
+
+已安装技能时跳过克隆。下面使用当前用户的全局目录。
+
+```sh
+git clone https://github.com/HUSTcyf/vps-link.git "$HOME/.agents/skills/vps-link"
+```
 
 在本机图形会话中打开现有 `home` 配置的面板。
 
@@ -18,11 +24,15 @@
 sh ~/.agents/skills/vps-link/scripts/linux/panel.sh --profile home
 ```
 
-省略参数时优先使用 `default`，找不到该配置时使用 `home`。启动脚本选用系统 Python 和 GTK 3。面板每秒直接采样 ICMP，显示最近 60 次的延迟和丢包、监听进程及网卡总速率。点击“核对出口”会通过代理访问 ipify。“测速 10 MB”先核对出口，再从 Cloudflare 下载。关闭窗口不影响隧道。
+省略参数时优先使用 `default`，找不到该配置时使用 `home`。启动脚本选用系统 Python 和 GTK 3，显示最近 60 次 ICMP、监听进程及网卡总速率。点击“核对出口”会通过代理访问 ipify。“测速 10 MB”先核对出口，再从 Cloudflare 下载。支持查看进度、取消和悬停查看传输详情。关闭窗口不影响隧道。
 
-Linux 使用原生 OpenSSH 和独立的 `ssh_config`、`known_hosts`。环境依赖、已有代理和新建配置见 [Linux 配置](references/linux/setup.md)。
+| 任务 | 入口 |
+|---|---|
+| 配置 SSH 或检查现有代理 | [Linux 配置](references/linux/setup.md) |
+| 接入已有 mixed 端口，或用密钥环启动 Hysteria 2 和 VLESS Vision + REALITY | [sing-box 接入与验收](references/linux/sing-box.md) |
+| 让 Codex 通过本地代理连接并验证模型响应 | [Codex CLI](references/linux/setup.md#codex-cli) |
 
-如果 SOCKS5 测试正常，停用 mihomo 后 Codex 仍连不上，参见 [Codex CLI 接入与端到端验证](references/linux/setup.md#codex-cli)。可选的本地适配器把 HTTPS 请求的 CONNECT 握手转换为 SOCKS5，沿用已有 SSH 隧道。
+同一配置可同时保留 SSH 和 mixed。注册 `mixed.json` 后，面板和 `codex-vps.sh` 优先使用已核实的 mixed 客户端。用 `panel.sh --profile home --mode Ssh` 查看 SSH，用 `VPS_LINK_USE_SSH=1` 让启动器单次改走 SSH 的 CONNECT 适配器。
 
 ## Windows 安装
 

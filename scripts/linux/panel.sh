@@ -10,4 +10,4 @@ if [ "$#" -eq 0 ]; then
         set -- --profile home
     fi
 fi
-exec /usr/bin/python3 -I "$(dirname -- "$0")/panel_linux.py" "$@"
+exec /usr/bin/python3 -IB "$(dirname -- "$0")/panel_linux.py" "$@"
